@@ -1,0 +1,8 @@
+1(f)The first split in the tree is on Petal.Length, with a cutoff of 2.4 cm and flowers with Petal.Length below 2.4 go to the left branch.
+    That left branch ends in a terminal node that predicts setosa.
+
+2(c)All three forests have the same plotted OOB error of 5%, so they tie for the lowest. The error stays the same as the number of trees increases from 25 to 100 to 500.
+
+2(d)During the first 100 trees, the OOB error moves up and down between about 0.045 and 0.065. After about 80 to 85 trees, the curve settles at a constant 0.05 and stays there.
+
+2(e)The two petal measurements, Petal.Width and Petal.Length, have the largest scores, and Petal.Width has the single highest score.
