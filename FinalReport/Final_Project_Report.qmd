@@ -1,0 +1,180 @@
+---
+title: "College Attainment and Unemployment in US Counties"
+author: "Taksh Yadav, Tby5148@psu.edu"
+format:
+  pdf:
+    toc: false
+    number-sections: false
+execute:
+  echo: false
+  message: false
+  warning: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(knitr)
+```
+
+## Question
+
+**Are US counties with more college graduates likely to have lower unemployment, even after accounting for whether they are metropolitan?**
+
+College has been a massive goal for families all accorss the world as a way to have a stable life. Recently, the US populas has seen a lot more polarizing opinions on colleges and a lot of people argue that because graduates arn't able to easily get high paying jobs that they were promised when they started, college should not be attended and that money should go elsewhere. I wanted to then analyze how college graduates affect unemployment and are they actually good for the economy or are they the opposite and show that they have no real effect towards the country as a whole.
+College graduates are also concentrated in metropolitan areas where unemployment stats might be affected by a lot of measues so for that reason, I compare counties across America while accounting for metropolitan  status.
+
+The outcome is the county unemployment rate in 2023. The predictors are the percentage of adults age 25 and older with a bachelor's degree or higher between 2019 and 2023 and whether the county is metropolitan according to the 2013 classification for that. The population is counties and county equivalents in the 50 states and DC.
+
+## Data
+
+I use two datasets,  both published by the U.S. Department of Agriculture's Economic Research Service (ERS), both listed under References. The first covers educational attainment from 1970 to 2023. The second covers unemployment and median household income from 2000 to 2023, with unemployment rates that come from the Bureau of Labor Statistics.
+
+In both raw files, one row is one measurement for one area, such as the 2023 unemployment rate for a single county. The education file has 169,245 rows and the unemployment file has 329,726. College attainment and unemployment are both percentages. The first is a share of adults age 25 and older, and the second is a share of the labor force. Metro status is coded 1 for metro and 0 for nonmetro. These data suit the question because they measure both variables for nearly every US county and identify counties with the same FIPS codes and FIPS codes is how I've joined them.
+
+```{r}
+#| label: import
+educ  <- read_csv("data/Education2023.csv",
+                  locale = locale(encoding = "windows-1252"))
+unemp <- read_csv("data/Unemployment2023.csv")
+```
+
+## Cleaning and joining
+
+```{r}
+#| label: clean
+ba_name <- "Percent of adults with a bachelor's degree or higher, 2019-23"
+
+educ_clean <- educ |>
+  rename(fips = matches("fips")) |>
+  mutate(fips = str_pad(as.character(fips), 5, pad = "0")) |>
+  filter(Attribute == ba_name, !str_ends(fips, "000"), State != "PR") |>
+  select(fips, pct_bachelors = Value)
+
+unemp_clean <- unemp |>
+  rename(fips = matches("fips"), county = matches("area")) |>
+  mutate(fips = str_pad(as.character(fips), 5, pad = "0")) |>
+  filter(Attribute %in% c("Unemployment_rate_2023", "Metro_2023"),
+         !str_ends(fips, "000"), State != "PR") |>
+  select(fips, State, county, Attribute, Value) |>
+  pivot_wider(names_from = Attribute, values_from = Value) |>
+  rename(unemp_rate = Unemployment_rate_2023, metro = Metro_2023)
+
+stopifnot(!any(duplicated(educ_clean$fips)), !any(duplicated(unemp_clean$fips)))
+```
+
+```{r}
+#| label: join
+joined <- inner_join(unemp_clean, educ_clean, by = "fips")
+
+counties <- joined |>
+  drop_na(unemp_rate, metro, pct_bachelors) |>
+  mutate(metro = factor(metro, levels = c(0, 1), labels = c("Nonmetro", "Metro")))
+```
+
+```{r}
+#| label: tbl-counts
+#| tbl-cap: "Number of counties at each step"
+tibble(
+  Step = c("Education file, 50 states and DC", "Unemployment file, 50 states and DC",
+           "After joining on FIPS code", "Final, complete data only"),
+  Counties = c(nrow(educ_clean), nrow(unemp_clean), nrow(joined), nrow(counties))
+) |>
+  kable(format.args = list(big.mark = ","))
+```
+
+I first removed the national and state totals, whose FIPS codes end in 000, and left out Puerto Rico to focus on the 50 states and DC because Puerto Rico is a territory. I then kept only the variables I needed, parsed the unemployment data so that each county had one row, and confirmed that no county appeared twice. Finally, I joined the two datasets on FIPS code, keeping counties found in both. @tbl-counts shows the number of counties at each step.
+
+Nearly all of the losses are in Connecticut. Its 2023 unemployment rates are reported for its eight older counties, while its education data uses nine newer planning regions, so the two cannot be matched. The eight counties dropped out in the join, and the nine planning regions were removed because they had no unemployment rate. Kalawao County, Hawaii was also lost because it is not in the unemployment file. The final dataset has 3,134 counties. The data that had to be dropped shouldn't hurt the final results too much as it's a extremely small amount of the total final dataset.
+
+## Exploration
+
+```{r}
+#| label: fig-hist
+#| fig-cap: "Distribution of county unemployment rates, 2023"
+#| fig-height: 2.8
+ggplot(counties, aes(unemp_rate)) +
+  geom_histogram(binwidth = 0.5, fill = "steelblue", color = "white") +
+  labs(x = "Unemployment rate, 2023 (%)", y = "Number of counties") +
+  theme_minimal()
+```
+
+@fig-hist shows that most counties had unemployment rates between about 2% and 5%, with a median of 3.4%. The distribution has a long right tail though and that should be noted. Five counties were above 10%, led by Imperial County in California at 17.3%. Because these unusual counties could affect a model, I test the results without them later aswell.
+
+```{r}
+#| label: tbl-metro
+#| tbl-cap: "College attainment and unemployment by metro status (percent)"
+counties |>
+  group_by(metro) |>
+  summarise(n = n(), mean(unemp_rate), median(unemp_rate),
+            mean(pct_bachelors), median(pct_bachelors)) |>
+  kable(digits = 1,
+        col.names = c("", "Counties", "Mean unemp.", "Median unemp.",
+                      "Mean college", "Median college"))
+```
+
+@tbl-metro shows that metro counties have far more college graduates on average (29.4% compared with 20.8%) and slightly lower unemployment (3.5% compared with 3.7%). Since metro status is related to both variables, leaving it out could distort the relationship between college attainment and unemployment. Additionally if I were to exclude the Metro Areas my whole questions would have to be different and also the Metro areas are the main areas for the college graduates to work in. 
+
+```{r}
+#| label: fig-scatter
+#| fig-cap: "College attainment and unemployment by county"
+#| fig-height: 3.5
+ggplot(counties, aes(pct_bachelors, unemp_rate, color = metro)) +
+  geom_point(alpha = 0.25, size = 1) +
+  geom_smooth(method = "lm", formula = y ~ x) +
+  labs(x = "Adults 25+ with a bachelor's degree or higher, 2019-23 (%)",
+       y = "Unemployment rate, 2023 (%)", color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "top")
+```
+
+In @fig-scatter, unemployment tends to fall as college attainment rises, in both metro and nonmetro counties. The relationship is fairly weak (correlation of -0.30), and counties with similar education levels often have quite different unemployment rates. The overall pattern is roughly a straight line, so a linear model is what I chose to do next to show my results better.
+
+## Model
+
+I use a linear regression with the unemployment rate as the outcome and college attainment and metro status as the predictors. Linear regression fits this question because the outcome is numeric, and it estimates how unemployment differs with college attainment between counties. It also shows how the different counties in a Metro area differ in that stuff using the same data used for all other counties.
+
+```{r}
+#| label: model
+model_main <- lm(unemp_rate ~ pct_bachelors + metro, data = counties)
+
+model_trim <- lm(unemp_rate ~ pct_bachelors + metro,
+                 data = filter(counties, unemp_rate <= 10))
+```
+
+```{r}
+#| label: tbl-full
+#| tbl-cap: "All coefficients in the main model"
+bind_cols(
+  Term = c("Intercept", "College graduates (%)", "Metro county"),
+  as_tibble(coef(summary(model_main))[, 1:2]),
+  as_tibble(confint(model_main))
+) |>
+  kable(digits = 3, col.names = c("Term", "Estimate", "Std. error", "95% CI low", "95% CI high"))
+```
+
+As @tbl-full shows, a county with 10% percent more college graduates is predicted to have an unemployment rate about 0.39% percent lower given the same metro status (95% confidence interval: 0.34 to 0.43 percent lower). At the same level of college degree attainement, metro counties are predicted to have rates about 0.17 points higher than nonmetro counties. This is the reverse of the simple averages in @tbl-metro, where metro counties had lower unemployment, because metro counties also have more college graduates.
+
+The R-squared is 0.09, so the model explains only about 9% of the variation in county unemployment. Most of the differences between counties come from factors not included in these two and that kind of makes sense as the economy of a service based city would benefit a lot more from people with college degrees, while those cities and counties that hold a larger production or manufactury based economics will benefit less from the same college graduate's degree held.
+
+```{r}
+#| label: fig-resid
+#| fig-cap: "Residual checks for the main model"
+#| fig-height: 3.5
+par(mfrow = c(1, 2))
+plot(model_main, which = 1:2)
+```
+
+In @fig-resid, the residuals show only slight curvature, so a straight line is a good summary in my opinion. However, the Q-Q plot bends upward on the right, which means some counties have much higher unemployment than the model predicts. I refit the model without the five counties above 10%, the college coefficient barely changed (from -0.039 to -0.037), so those counties do not drive the result strogly. The spread of the residuals is also uneven, so the confidence intervals should be treated as approximate. This means that the extremes of data do not affect the actual results too heavily and so we cannot blame the values of the R test and the models to certain counties nor to data being extreme.
+
+## Conclusion
+
+Yes, US counties with more college graduates tended to have lower unemployment, atleast in 2023, even after accounting for if the city is a metropolitan or not. A difference of 10 percentage points in college attainment was related to unemployment about 0.39 points lower (95% confidence interval: 0.34 to 0.43). The relationship is clear but small and college attainment alone is a poor predictor of any one county's unemployment rate.
+
+These results have several limitations as they show an association and do not prove that more college graduates cause lower unemployment, since factors such as local industry and lifestyle/culture could influence both. They describe counties, so they may not apply to individual people. The education data covers 2019-23, while unemployment is for 2023 only. Connecticut is missing entirely, and every county counts equally regardless of population, so very small counties with less reliable estimates have as much influence as large ones. Neighboring counties may also resemble each other, which could make the estimates look more precise than they are. A future analysis could add local industry or compare counties within the same state or add maybe stats about the earnings for a newer question.
+
+## References
+
+U.S. Department of Agriculture, Economic Research Service. (2025). *Educational attainment for adults age 25 and older for the United States, States, and counties, 1970-2023* [Data set]. County-level Data Sets. Accessed December 19, 2026. <https://www.ers.usda.gov/data-products/county-level-data-sets/county-level-data-sets-download-data>
+
+U.S. Department of Agriculture, Economic Research Service. (2025). *Unemployment and median household income for the United States, States, and counties, 2000-23* [Data set]. County-level Data Sets. Accessed December 19, 2026. <https://www.ers.usda.gov/data-products/county-level-data-sets/county-level-data-sets-download-data>
